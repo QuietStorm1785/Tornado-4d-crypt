@@ -32,7 +32,10 @@ make sanitize   # same suite under ASan + UBSan
 make bench      # scalar constant-time throughput (TSC-based)
 make test_avx2  # AVX2 kernel self-tests (requires AVX2-capable CPU)
 make sanitize_avx2  # AVX2 tests under ASan + UBSan
+make test_stream    # streaming TAE + KDF tests (scalar fallback, no AVX2)
+make sanitize_stream # streaming tests under ASan + UBSan
 make bench_avx2     # AVX2 throughput measurement
+make crypt          # builds ./tornado4d_crypt (file encrypt/decrypt CLI)
 make analyze    # exact matrix branch numbers, reduction DDT/bit correlations,
                 # plus standing statistical checks (~up to a minute)
 ./kat_gen --json   # KAT vectors as JSON, for cross-box diffing
@@ -91,6 +94,9 @@ make crypt                       # builds ./tornado4d_crypt
 
 # Streaming: bounded memory, works on files larger than RAM
 cat huge.iso | ./tornado4d_crypt encrypt key.bin - - --progress > huge.enc
+
+# Inspect a ciphertext's header without decrypting
+./tornado4d_crypt info document.enc
 ```
 Files are `[48-byte authenticated header][ciphertext][32-byte tag]`; the
 header binds the salt/nonce/KDF parameters as authenticated data.  Overhead is

@@ -6,5 +6,8 @@ analyze_tool
 test_tornado4d_avx2
 test_tornado4d_avx2_asan
 bench_tool_avx2
-*.md
+test_tornado4d_stream
+test_tornado4d_stream_asan
 tornado4d_crypt
+kat.md
+kat.json

@@ -5,7 +5,7 @@
 CXX      ?= g++
 CXXFLAGS ?= -std=c++20 -O2 -Wall -Wextra -Wpedantic
 
-.PHONY: all kat test bench analyze sanitize test_avx2 sanitize_avx2 bench_avx2 clean
+.PHONY: all kat test bench analyze sanitize test_avx2 sanitize_avx2 bench_avx2 test_stream sanitize_stream clean
 
 all: test
 
@@ -50,9 +50,26 @@ bench_avx2: src/bench.cpp include/tornado4d.hpp include/tornado4d_avx2.hpp
 >$(CXX) $(AVX2FLAGS) -Iinclude src/bench.cpp -o bench_tool_avx2
 >./bench_tool_avx2
 
+# ---- Streaming + KDF tests (scalar fallback; no AVX2) ----------------------
+STREAM_DEPS = include/tornado4d.hpp include/tornado4d_kdf.hpp \
+              include/tornado4d_stream.hpp include/tornado4d_avx2.hpp \
+              tests/kat_tornado4d_v5.hpp
+STREAMFLAGS ?= -DT4D_NO_AVX2
+
+test_tornado4d_stream: tests/test_tornado4d_stream.cpp $(STREAM_DEPS)
+>$(CXX) $(CXXFLAGS) $(STREAMFLAGS) -Iinclude -Itests $< -o $@
+
+test_stream: test_tornado4d_stream
+>./test_tornado4d_stream
+
+sanitize_stream:
+>$(CXX) $(CXXFLAGS) $(STREAMFLAGS) -g -fsanitize=address,undefined -Iinclude -Itests tests/test_tornado4d_stream.cpp -o test_tornado4d_stream_asan
+>./test_tornado4d_stream_asan
+
 clean:
 >rm -f kat_gen test_tornado4d test_tornado4d_asan bench_tool analyze_tool
 >rm -f test_tornado4d_avx2 test_tornado4d_avx2_asan bench_tool_avx2
+>rm -f test_tornado4d_stream test_tornado4d_stream_asan
 >rm -f tornado4d_crypt
 
 .PHONY: crypt

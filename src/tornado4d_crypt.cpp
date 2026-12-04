@@ -18,6 +18,7 @@
 #include "tornado4d_kdf.hpp"
 #include "tornado4d_stream.hpp"
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -43,6 +44,7 @@ static void usage(const char* p) {
     fprintf(stderr,
         "Usage:\n"
         "  %s keygen <keyfile>\n"
+        "  %s info <cipherfile>\n"
         "  %s encrypt <keyfile> <in> <out>\n"
         "  %s decrypt <keyfile> <in> <out>\n"
         "  %s encrypt --pass <pw> [--mem <KB>] [--passes <N>] <in> <out>\n"
@@ -52,7 +54,7 @@ static void usage(const char* p) {
         "  Use '-' as <in> or <out> for stdin/stdout (pipe-friendly).\n"
         "  Add --progress for a live throughput counter (to stderr).\n"
         "Defaults: --mem 4096 --passes 3\n",
-        p, p, p, p, p, p, p);
+        p, p, p, p, p, p, p, p);
     exit(1);
 }
 
@@ -163,19 +165,29 @@ struct Progress {
     bool enabled = false;
     uint64_t done = 0;
     uint64_t last = 0;
+    std::chrono::steady_clock::time_point t0{};
     const char* label = "";
     void add(uint64_t inc) {
         if (!enabled) return;
+        if (done == 0) t0 = std::chrono::steady_clock::now();
         done += inc;
         if (done - last >= (1u << 22)) {
             last = done;
-            fprintf(stderr, "\r%s %.1f MiB", label, done / 1048576.0);
+            const double secs = std::chrono::duration<double>(
+                std::chrono::steady_clock::now() - t0).count();
+            const double mib = done / 1048576.0;
+            fprintf(stderr, "\r%s %.1f MiB (%.0f MiB/s)",
+                    label, mib, secs > 0.0 ? mib / secs : 0.0);
             fflush(stderr);
         }
     }
     void finish() {
         if (!enabled) return;
-        fprintf(stderr, "\r%s %.1f MiB done\n", label, done / 1048576.0);
+        const double secs = std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - t0).count();
+        const double mib = done / 1048576.0;
+        fprintf(stderr, "\r%s %.1f MiB in %.2fs (%.0f MiB/s)\n",
+                label, mib, secs, secs > 0.0 ? mib / secs : 0.0);
     }
 };
 
@@ -358,6 +370,49 @@ static int stream_decrypt(FILE* fin, FILE* fout, bool use_pass, const char* kf,
     secure_zero(&ek, sizeof(ek));
     return rc;
 }
+// Print header metadata without decrypting.
+static int do_info(const char* inf) {
+    FILE* f = open_input(inf);
+    if (!f) { fprintf(stderr, "error: cannot read %s\n", inf); return 1; }
+    uint8_t hdr[kHeaderBytes];
+    if (read_fully(f, hdr, kHeaderBytes) != kHeaderBytes) {
+        fprintf(stderr, "error: not a Tornado-4D file (too short)\n");
+        if (f != stdin) fclose(f);
+        return 1;
+    }
+    if (memcmp(hdr, kMagic, 4) != 0) {
+        fprintf(stderr, "error: not a Tornado-4D file (bad magic)\n");
+        if (f != stdin) fclose(f);
+        return 1;
+    }
+    long long total = -1;
+    if (f != stdin) {
+        const long pos = ftell(f);
+        if (fseek(f, 0, SEEK_END) == 0) { total = ftell(f); if (pos >= 0) fseek(f, pos, SEEK_SET); }
+    }
+    const bool pw = (hdr[5] & kFlagPassword) != 0;
+    printf("Tornado-4D v5.0 encrypted file\n");
+    printf("  format version : %u\n", hdr[4]);
+    printf("  key mode       : %s\n",
+           pw ? "password (memory-hard KDF)" : "raw 512-bit keyfile");
+    if (pw) {
+        printf("  kdf mem_kb     : %u\n", load32_le(hdr + 8));
+        printf("  kdf passes     : %u\n", load32_le(hdr + 12));
+    }
+    printf("  salt           : ");
+    for (int i = 0; i < 16; ++i) printf("%02x", hdr[16 + i]);
+    printf("\n  nonce          : ");
+    for (int i = 0; i < 16; ++i) printf("%02x", hdr[32 + i]);
+    printf("\n");
+    if (total >= 0) {
+        printf("  ciphertext len : %lld bytes\n",
+               total - (long long)kHeaderBytes - 32);
+        printf("  total file     : %lld bytes\n", total);
+    }
+    if (f != stdin) fclose(f);
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) usage(argv[0]);
     const char* mode = argv[1];
@@ -365,6 +420,10 @@ int main(int argc, char** argv) {
     if (strcmp(mode, "keygen") == 0) {
         if (argc != 3) usage(argv[0]);
         return do_keygen(argv[2]);
+    }
+    if (strcmp(mode, "info") == 0) {
+        if (argc != 3) usage(argv[0]);
+        return do_info(argv[2]);
     }
     const bool is_enc = (strcmp(mode, "encrypt") == 0);
     const bool is_dec = (strcmp(mode, "decrypt") == 0);
