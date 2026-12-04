@@ -2,6 +2,7 @@
 // src/tornado4d_crypt.cpp — command-line encrypt/decrypt utility
 // ============================================================================
 #include "tornado4d.hpp"
+#include "tornado4d_kdf.hpp"
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -11,40 +12,49 @@ using namespace tornado4d::v5;
 static void usage(const char* p) {
   fprintf(stderr,"Usage:\n");
   fprintf(stderr,"  %s keygen <keyfile>\n",p);
-  fprintf(stderr,"  %s encrypt [--pass <pw>] <keyfile> <in> <out>\n",p);
-  fprintf(stderr,"  %s decrypt [--pass <pw>] <keyfile> <in> <out>\n",p);
-  exit(1);
-}
-
-static void derive_key(const char* pass, size_t len, uint8_t key[64]) {
-  uint8_t buf[64] = {0};
-  size_t cp = len < 64 ? len : 64;
-  memcpy(buf, pass, cp);
-  for (int r = 0; r < 1000; ++r) {
-    ExpandedKey ek; expand_key(buf, ek);
-    Tweak t0{{0,0,0,0}}; encrypt_block(ek, t0, buf, buf); }
-  memcpy(key, buf, 64); }
+  fprintf(stderr,"  %s encrypt [--pass <pw>] [--mem <KB>] [--passes <N>] <keyfile> <in> <out>\n",p);
+  fprintf(stderr,"  %s decrypt [--pass <pw>] [--mem <KB>] [--passes <N>] <keyfile> <in> <out>\n",p);
+  fprintf(stderr,"Defaults: --mem 4096 --passes 3\n");
+  exit(1); }
 
 int main(int argc, char** argv) {
   if (argc < 2) usage(argv[0]);
   if (strcmp(argv[1],"keygen") == 0) {
-    if (argc != 3) usage(argv[0]);
-    FILE* f = fopen(argv[2],"wb"); uint8_t k[64];
+    if (argc != 3) usage(argv[0]); uint8_t k[64];
     FILE* r = fopen("/dev/urandom","rb");
-    if (!r) { fprintf(stderr,"no /dev/urandom\n"); return 1; }
-    fread(k,1,64,r); fclose(r); fwrite(k,1,64,f); fclose(f);
+    if (!r||fread(k,1,64,r)!=64) { fprintf(stderr,"rng error\n"); return 1; }
+    FILE* f = fopen(argv[2],"wb"); fwrite(k,1,64,f);
+    fclose(r); fclose(f);
     fprintf(stderr,"wrote 512-bit key to %s\n",argv[2]); return 0; }
 
+  uint32_t mem_kb = 4096, passes = 3;
+  const char* password = NULL;
+  int arg = 2;
+  while (arg < argc && argv[arg][0] == '-') {
+    if (strcmp(argv[arg],"--pass") == 0 && arg + 1 < argc)
+      { password = argv[arg+1]; arg += 2; }
+    else if (strcmp(argv[arg],"--mem") == 0 && arg + 1 < argc)
+      { mem_kb = (uint32_t)atol(argv[arg+1]); arg += 2; }
+    else if (strcmp(argv[arg],"--passes") == 0 && arg + 1 < argc)
+      { passes = (uint32_t)atol(argv[arg+1]); arg += 2; }
+    else break; }
+
   uint8_t key[64]; const char *kf, *inf, *outf;
-  if (strcmp(argv[2],"--pass") == 0) {
-    if (argc < 6) usage(argv[0]);
-    derive_key(argv[3], strlen(argv[3]), key);
-    kf="--pass"; inf=argv[4]; outf=argv[5];
+  if (password) {
+    if (arg + 2 > argc) usage(argv[0]);
+    kf = "--pass"; inf = argv[arg]; outf = argv[arg+1];
+    uint8_t salt[16]; memset(salt,0,16);
+    tornado4d::v5::kdf::derive(mem_kb, passes,
+                                (uint8_t*)password, strlen(password),
+                                salt, key);
   } else {
-    if (argc < 5) usage(argv[0]);
-    FILE* f = fopen((kf=argv[2]),"rb");
+    if (arg + 3 > argc) usage(argv[0]);
+    kf = argv[arg];
+    inf = argv[arg+1];
+    outf = argv[arg+2];
+    FILE* f = fopen(kf,"rb");
     if (!f||fread(key,1,64,f)!=64){fprintf(stderr,"bad key\n");return 1;}
-    fclose(f); inf=argv[3]; outf=argv[4]; }
+    fclose(f); }
 
   ExpandedKey ek; expand_key(key, ek);
 
@@ -75,6 +85,4 @@ int main(int argc, char** argv) {
     if(!ok){fprintf(stderr,"DECRYPT FAILED\n");free(ct);free(pt);return 1;}
     fwrite(pt,1,cl,fo); free(ct); free(pt); fclose(fo);
     fprintf(stderr,"decrypted %zu bytes -> %s\n",cl,outf); return 0; }
-
-  usage(argv[0]); return 1;
-}
+  usage(argv[0]); return 1; }
