@@ -1,0 +1,38 @@
+# Tornado-4D v5.0 — Specification Gap Decisions (GD-1 … GD-10)
+
+Implementation target: `Tornado-4d.md` — the "Formal Architectural &
+Mathematical Specification" (authoritative construction). Every decision
+taken where that text leaves freedom is recorded here; the KAT vectors in
+`tests/kat_tornado4d_v5.hpp` are the interop contract.
+
+| ID | Area | Decision |
+|----|------|----------|
+| GD-1 | Whitening pairing | The exit equation C = (R(14), L(14)) ⊞ WKout is read literally, component-wise on the serialized 8-word vectors: C[0..3] = R(14) ⊞ WKout[0..3] (= SL) and C[4..7] = L(14) ⊞ WKout[4..7] (= SR). The alternative semantic pairing (R⊞SR, L⊞SL) is a one-line change if KAT reconciliation against the reference implementation requires it. |
+| GD-2 | C7 erratum | floor((ln 2)·2^64) = 0xB17217F7D1CF79AB (fractional tail .7886…, verified at 90-digit precision), but the spec lists 0xB17217F7D1CF79AC — a one-ULP erratum. This implementation uses the spec's LISTED value so KATs interoperate; the formula value is documented here for the record. |
+| GD-3 | NUMS constants | C0..C7 and gamma = (17, 29, 43, 61) exactly per spec section 2. Independently verified: C2..C6 recompute exactly at 90-digit precision; C0/C1 are the published frac(pi) and frac(e) words. |
+| GD-4 | Boundary clamp | Spec: "clamped at the top boundary h = 19, u' ≤ 2284". Implemented as: when the shifted quotient h' = 19, u' is clamped to min(u', 2284), branchlessly, preserving strict [0, 65535] lane closure. For h' < 19 no clamp is needed (3328 + 3329·18 = 63250 ≤ 65535). |
+| GD-5 | CT lane split | Quotient/residue extraction reuses the Barrett constant: q_hat = (x·5039)>>24 ∈ {⌊x/q⌋−1, ⌊x/q⌋}; one conditional-corrected subtract yields the exact pair (h, u) branchlessly for x < 2^16, with no division instruction. |
+| GD-6 | T1 tag encoding | Spec still writes "(\|A\| mod 64) ∥ (\|M\| mod 64)" without a bit layout; implemented as (\|A\| mod 64) \| ((\|M\| mod 64) << 8) — byte concatenation, upper 48 bits zero. |
+| GD-7 | Schedule interpretation | T(K)r = (r, r ⊕ 0x9E3779B97F4A7C15, ROTL64(r,17), ROTL64(r,43)) with r as a 64-bit integer; the schedule's F call uses the step index r for stage-4's C(r mod 8) and for the CORDIC delta ((r+1)·γ). |
+| GD-8 | TAE edge cases | Empty AD/message produce no blocks and zero checksums; ozs applies to lengths 1..63; messages with \|M\| mod 64 = 0 never produce a mask block. Spec section 8 otherwise matches the implementation exactly (domain table, checksums, mask, tag, CT/zeroize). |
+| GD-9 | SAC table | The spec §7 round-1 row (mean 128.4, min 104 over "all 512 plaintext bits") is physically impossible for a single-feed Feistel — an L-half bit flip yields exactly 1 flipped bit after round 1. The test binary prints the honest measured table over all 512 positions; regenerate §7 from its output. |
+| GD-10 | Performance | Measured scalar constant-time baseline on a 2-vCPU cloud VM (TSC-based; frequency skew applies): ~7.2–8.5k TSC-cycles/block ≈ 112–133 TSC-cpb — a ~6× improvement over the previous draft's inversion-S-box core (~760–800 TSC-cpb), because the matrix CORDIC removes the 224 constant-time modpows per block. The spec §7 targets (1.10–1.35 cpb AVX2, 0.48–0.65 cpb AVX-512) remain unvalidated and would require a fully vectorized kernel. |
+| GD-11 | Schedule round-index injection | Spec T(K)r words 2–3 are ROTL64(r,17)/ROTL64(r,43); for r ≤ 13 these equal r << 17 / r << 43 — only 4 varying bits at fixed positions. Strengthened to rotl64(C3, r) and rotl64(C1, r) (full-entropy NUMS constants rotated by r), so all 64 bits vary per round. Wire-format change; KATs regenerated (see also SPEC-ERRATA E-7). |
+
+## Notes
+* The spec's G_3329 is an invertible matrix over F_3329 plus quotient
+  cross-recombination; E_K^T bijectivity comes from the balanced Feistel
+  structure regardless.
+* Nonlinearity stems from mod-q reduction (nonlinear over GF(2)), the
+  quotient recombination between neighboring words, the boundary clamp, and
+  ARX carries — the earlier draft's APN inversion S-box is no longer part of
+  the design.
+* `make analyze` computes exact differential/linear statements for the
+  CORDIC layer (matrix branch numbers over F_3329, power-of-two DDT columns
+  of the mod-q lane reduction, bit correlations) plus standing statistical
+  checks (the clamp spike of erratum E-5 and ciphertext byte chi-square).
+* `make bench` records the scalar constant-time baseline.
+* `./kat_gen --json` exports the KAT vectors as JSON for cross-box diffing.
+* The fold-instead-of-clamp amendment (erratum E-5) is specified and ready to
+  adopt, pending coordinated KAT regeneration with the reference
+  implementation.

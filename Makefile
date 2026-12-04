@@ -1,0 +1,37 @@
+# Tornado-4D v5.0 (Zero-Keccak) — build & test
+# GNU make 4.x: '>' is the recipe prefix (tab-free).
+.RECIPEPREFIX = >
+
+CXX      ?= g++
+CXXFLAGS ?= -std=c++20 -O2 -Wall -Wextra -Wpedantic
+
+.PHONY: all kat test bench analyze sanitize clean
+
+all: test
+
+kat_gen: src/kat_gen.cpp include/tornado4d.hpp
+>$(CXX) $(CXXFLAGS) -Iinclude $< -o $@
+
+tests/kat_tornado4d_v5.hpp: kat_gen include/tornado4d.hpp
+>./kat_gen $@
+
+test_tornado4d: tests/test_tornado4d.cpp include/tornado4d.hpp tests/kat_tornado4d_v5.hpp
+>$(CXX) $(CXXFLAGS) -Iinclude -Itests $< -o $@
+
+test: test_tornado4d
+>./test_tornado4d
+
+bench: src/bench.cpp include/tornado4d.hpp
+>$(CXX) $(CXXFLAGS) -Iinclude src/bench.cpp -o bench_tool
+>./bench_tool
+
+analyze: src/analyze_cordic.cpp include/tornado4d.hpp
+>$(CXX) $(CXXFLAGS) -Iinclude src/analyze_cordic.cpp -o analyze_tool
+>./analyze_tool
+
+sanitize:
+>$(CXX) $(CXXFLAGS) -g -fsanitize=address,undefined -Iinclude -Itests tests/test_tornado4d.cpp -o test_tornado4d_asan
+>./test_tornado4d_asan
+
+clean:
+>rm -f kat_gen test_tornado4d test_tornado4d_asan bench_tool analyze_tool
