@@ -15,3 +15,5 @@ test_tornado4d_avx512
 test_tornado4d_avx512_asan
 *.core
 core
+dist/
+

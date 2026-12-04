@@ -225,17 +225,36 @@ void write_md(FILE* f, const std::vector<RawCase>& raw,
     fprintf(f, "---\n*Generated %s*\n", __DATE__);
 }
 
+// NIST LWC AEAD KAT format (kat_gen --nist):
+// Count = N / Key = ... / Nonce = ... / PT = ... / AD = ... / CT = ...
+void write_nist(FILE* f, const std::vector<TaeCase>& tae) {
+    auto pr = [&](const uint8_t* d, size_t n) {
+        for (size_t j = 0; j < n; ++j) fprintf(f, "%02X", d[j]);
+    };
+    for (size_t i = 0; i < tae.size(); ++i) {
+        fprintf(f, "Count = %zu\n", i + 1);
+        fprintf(f, "Key = ");   pr(tae[i].key, 64);               fprintf(f, "\n");
+        fprintf(f, "Nonce = "); pr(tae[i].nonce, 16);             fprintf(f, "\n");
+        fprintf(f, "PT = ");    pr(tae[i].msg, tae[i].msg_len);   fprintf(f, "\n");
+        fprintf(f, "AD = ");    pr(tae[i].ad, tae[i].ad_len);     fprintf(f, "\n");
+        fprintf(f, "CT = ");    pr(tae[i].ct, tae[i].msg_len);
+                                pr(tae[i].tag, 32);               fprintf(f, "\n\n");
+    }
+}
+
+
 int main(int argc, char** argv) {
     std::vector<RawCase> raw;
     std::vector<TaeCase> tae;
     gen_raw(raw);
     gen_tae(tae);
-    bool json = false, md = false;
+    bool json = false, md = false, nist = false;
     const char* path = "tests/kat_tornado4d_v5.hpp";
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--json") json = true;
         else if (arg == "--md") md = true;
+        else if (arg == "--nist") nist = true;
         else path = argv[i];
     }
     if (json) {
@@ -255,6 +274,15 @@ int main(int argc, char** argv) {
             fclose(f);
         } else {
             write_md(stdout, raw, tae);
+        }
+    } else if (nist) {
+        if (strcmp(path, "tests/kat_tornado4d_v5.hpp") != 0) {
+            FILE* f = fopen(path, "w");
+            if (!f) { fprintf(stderr, "cannot open %s\n", path); exit(1); }
+            write_nist(f, tae);
+            fclose(f);
+        } else {
+            write_nist(stdout, tae);
         }
     } else {
         write_header(path, raw, tae);

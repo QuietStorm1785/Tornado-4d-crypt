@@ -5,7 +5,7 @@
 CXX      ?= g++
 CXXFLAGS ?= -std=c++20 -O2 -Wall -Wextra -Wpedantic
 
-.PHONY: all kat test bench analyze sanitize test_avx2 sanitize_avx2 bench_avx2 test_stream sanitize_stream test_avx512 clean
+.PHONY: all kat test bench analyze sanitize test_avx2 sanitize_avx2 bench_avx2 test_stream sanitize_stream test_avx512 nist_package clean
 
 all: test
 
@@ -88,3 +88,7 @@ clean:
 .PHONY: crypt
 crypt: src/tornado4d_crypt.cpp include/tornado4d.hpp include/tornado4d_avx2.hpp include/tornado4d_kdf.hpp include/tornado4d_stream.hpp
 >$(CXX) $(CXXFLAGS) -Iinclude $< -o tornado4d_crypt
+
+nist_package: kat_gen
+>chmod +x scripts/package_nist.sh
+>./scripts/package_nist.sh
