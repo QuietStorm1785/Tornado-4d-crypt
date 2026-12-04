@@ -5,7 +5,7 @@
 CXX      ?= g++
 CXXFLAGS ?= -std=c++20 -O2 -Wall -Wextra -Wpedantic
 
-.PHONY: all kat test bench analyze sanitize test_avx2 sanitize_avx2 bench_avx2 test_stream sanitize_stream clean
+.PHONY: all kat test bench analyze sanitize test_avx2 sanitize_avx2 bench_avx2 test_stream sanitize_stream test_avx512 clean
 
 all: test
 
@@ -66,11 +66,24 @@ sanitize_stream:
 >$(CXX) $(CXXFLAGS) $(STREAMFLAGS) -g -fsanitize=address,undefined -Iinclude -Itests tests/test_tornado4d_stream.cpp -o test_tornado4d_stream_asan
 >./test_tornado4d_stream_asan
 
+# ---- AVX-512 8-way tests (reports SKIP on non-AVX-512 hosts) ---------------
+AVX512FLAGS ?= -std=c++20 -O2 -Wall -Wextra -Wpedantic
+
+test_tornado4d_avx512: tests/test_tornado4d_avx512.cpp include/tornado4d.hpp include/tornado4d_avx512.hpp
+>$(CXX) $(AVX512FLAGS) -Iinclude -Itests $< -o $@
+
+test_avx512: test_tornado4d_avx512
+>./test_tornado4d_avx512
+
+sanitize_avx512:
+>$(CXX) $(AVX512FLAGS) -g -fsanitize=address,undefined -Iinclude -Itests tests/test_tornado4d_avx512.cpp -o test_tornado4d_avx512_asan
+>./test_tornado4d_avx512_asan
+
 clean:
 >rm -f kat_gen test_tornado4d test_tornado4d_asan bench_tool analyze_tool
 >rm -f test_tornado4d_avx2 test_tornado4d_avx2_asan bench_tool_avx2
 >rm -f test_tornado4d_stream test_tornado4d_stream_asan
->rm -f tornado4d_crypt
+>rm -f test_tornado4d_avx512 test_tornado4d_avx512_asan tornado4d_crypt
 
 .PHONY: crypt
 crypt: src/tornado4d_crypt.cpp include/tornado4d.hpp include/tornado4d_avx2.hpp include/tornado4d_kdf.hpp include/tornado4d_stream.hpp
