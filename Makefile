@@ -53,3 +53,8 @@ bench_avx2: src/bench.cpp include/tornado4d.hpp include/tornado4d_avx2.hpp
 clean:
 >rm -f kat_gen test_tornado4d test_tornado4d_asan bench_tool analyze_tool
 >rm -f test_tornado4d_avx2 test_tornado4d_avx2_asan bench_tool_avx2
+>rm -f tornado4d_crypt
+
+.PHONY: crypt
+crypt: src/tornado4d_crypt.cpp include/tornado4d.hpp
+>$(CXX) $(CXXFLAGS) -Iinclude $< -o tornado4d_crypt
