@@ -6,13 +6,14 @@ and the native **Tornado-4D-TAE** authenticated-encryption mode, per the
 formal specification `docs/Tornado-4d-Math.md`.
 
 All decisions taken where the spec leaves freedom are documented in
-[docs/SPEC-DECISIONS.md](docs/SPEC-DECISIONS.md) (GD-1 … GD-12), and
+[docs/SPEC-DECISIONS.md](docs/SPEC-DECISIONS.md) (GD-1 … GD-13), and
 all confirmed specification errata / proposed amendments in
 [SPEC-ERRATA.md](SPEC-ERRATA.md) (E-1 … E-7).
 
 ## Layout
 - `include/tornado4d.hpp` — header-only implementation (block cipher + TAE)
 - `include/tornado4d_avx2.hpp` — AVX2 vectorized kernels (4-way interleave, CPUID dispatch)
+- `include/tornado4d_kdf.hpp` — memory-hard key derivation (chain-with-skip, zero-dependency)
 - `docs/` — the formal specification, the original v5.0 draft, and GD decisions
 - `src/kat_gen.cpp` — deterministic KAT generator (`--json` exports JSON)
 - `src/bench.cpp` — scalar + AVX2 throughput measurement (TSC-based, `make bench_avx2`)
@@ -50,6 +51,29 @@ bool ok = tornado4d::v5::tae_open(key, nonce, ad, ad_len, ct, 200, tag, pt);
 Wire format: `ciphertext || tag`. For hot paths, expand the key once with
 `tornado4d::v5::expand_key` and pass the `ExpandedKey` to `encrypt_block`,
 `decrypt_block`, `tae_seal`, `tae_open`.
+
+## Key Derivation (Zero-Keccak KDF)
+For password-to-key conversion, a memory-hard KDF using the cipher itself
+(no external dependencies):
+
+```cpp
+#include "tornado4d_kdf.hpp"
+
+uint8_t salt[16];    // random per-user, store alongside ciphertext
+uint8_t key[64];     // output: 512-bit key for expand_key()
+
+// Derive: 4 MB memory, 3 passes (~30 ms on a modern CPU)
+tornado4d::v5::kdf::derive(4096, 3,
+    (uint8_t*)"my password", 11, salt, key);
+
+// Then use normally
+tornado4d::v5::expand_key(key, ek);
+tornado4d::v5::encrypt_block(ek, tweak, pt, ct);
+```
+
+The KDF is tunable via `mem_kb` (memory in KB) and `passes` (sequential
+passes).  Recommended: 1024–16384 KB, 3 passes.  See GD-13 for
+the architectural decision.
 
 ## KAT regeneration
 `make` regenerates `tests/kat_tornado4d_v5.hpp` automatically whenever the

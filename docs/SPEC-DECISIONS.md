@@ -1,4 +1,4 @@
-# Tornado-4D v5.0 — Specification Gap Decisions (GD-1 … GD-10)
+# Tornado-4D v5.0 — Specification Gap Decisions (GD-1 … GD-13)
 
 Implementation target: `Tornado-4d.md` — the "Formal Architectural &
 Mathematical Specification" (authoritative construction). Every decision
@@ -19,6 +19,7 @@ taken where that text leaves freedom is recorded here; the KAT vectors in
 | GD-10 | Performance | Measured constant-time baseline on a 2-vCPU cloud VM (TSC-based; frequency skew applies): **Scalar** ~2.7–2.8k cycles/block ≈ 42–44 cpb.  **AVX2 x4** (via `make bench_avx2`): ~890 cycles/block ≈ 14 cpb — a ~3.1× speedup over scalar on this VM.  The spec §7 targets of 1.10–1.35 cpb AVX2 (and 0.48–0.65 cpb AVX-512) were derived for dedicated hardware with stable TSC and may not be reachable on a frequency-skewed VM; re-measure on target hardware and update this table.  The AVX-512 8-way kernel remains unimplemented (no AVX-512-capable CPU available). |
 | GD-11 | Schedule round-index injection | Spec T(K)r words 2–3 are ROTL64(r,17)/ROTL64(r,43); for r ≤ 13 these equal r << 17 / r << 43 — only 4 varying bits at fixed positions. Strengthened to rotl64(C3, r) and rotl64(C1, r) (full-entropy NUMS constants rotated by r), so all 64 bits vary per round. Wire-format change; KATs regenerated (see also SPEC-ERRATA E-7). |
 | GD-12 | AVX2 x4 kernel layout | The vectorized round function (`include/tornado4d_avx2.hpp`) uses word-major 4-way interleave (YMM lane = block index, 16-bit sub-lanes = CORDIC columns). Zero transposition needed — the CORDIC's 16-bit lanes are already packed into 64-bit words. Per-column angles broadcast via packed 64-bit constants. Modular multiply `(a·b) mod q` uses 16-bit mulhi/mullo with the 2285-Barrett identity. The TAE fast path processes full AD/message blocks in groups of 4. Per-function `__attribute__((target("avx2")))` enables AVX2 without `-mavx2` on the TU. Runtime CPUID dispatch in batch wrappers (`encrypt_blocks`/`decrypt_blocks`). |
+| GD-13 | Zero-Keccak memory-hard KDF | Password-to-key KDF using the cipher itself (`include/tornado4d_kdf.hpp`). Chain-with-skip memory filling (M blocks × passes, tunable via `mem_kb`), sequential chaining (block i's key = block i−1's output defeats parallelism), salt injected as tweak word (no re-expansion). Expanded keys cached alongside ciphertext blocks to avoid per-iteration `expand_key`. Output is XOR-sum of all blocks stretched through 10 post-quench cipher iterations. Same CORDIC non-linearity as the data path — the KDF is a mode of the cipher, not a separate primitive. Default 4 MB, 3 passes ≈ 30 ms. |
 
 ## Notes
 * The spec's G_3329 is an invertible matrix over F_3329 plus quotient
