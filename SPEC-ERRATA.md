@@ -35,16 +35,20 @@ saturation at round 3 (50.01%), matching the table's round-3 milestone.
 **Resolution:** either restrict the measurement to right-half flips and say
 so, or republish the table from the honest all-positions run.
 
-## E-5. Boundary clamp: wording ambiguity + proposal to fold (wire-format change)
+## E-5. Boundary clamp: fold amendment — ADOPTED
 §3 says "clamped at the top boundary h = 19, u' ≤ 2284". A min-clamp collapses
 ~1044 distinct u' values into one output whenever h' = 19. Measured (make
-analyze): **1.08% of 𝒢 output lanes are exactly 0xFFFF** vs 0.0015% uniform —
-a ~700× statistical spike inside the round function (it does not visibly leak
-to ciphertext bytes; stage-4 ARX absorbs it there).
-**Proposed amendment:** replace the clamp with a fold — when h' = 19, use
-u' mod 2285 — keeping the lane map injective for every fixed h' and closed in
-[0, 65535] (2284 + 19·3329 = 65535). This changes all KAT vectors and must be
-synchronized with the reference implementation before adoption.
+analyze): **1.0813% of 𝒢 output lanes were exactly 0xFFFF** vs 0.0015% uniform
+— a ~700× statistical spike inside the round function (it did not visibly leak
+to ciphertext bytes; stage-4 ARX absorbed it there).
+**ADOPTED AMENDMENT (this repository):** replace the clamp with a fold — when
+h' = 19, use u' mod 2285, branchlessly. Injectivity note: at h' = 19 the lane
+map cannot be injective at all (pigeonhole: 3329 residues into 2285 slots);
+the fold's worst-case preimage ratio is 2:1 versus the clamp's 1044:1, and for
+h' ≤ 18 the map remains the injective identity (3328 + 18·3329 = 63250 ≤
+65535). Post-adoption, the standing check in `make analyze` reads the uniform
+rate. All KAT vectors changed with this amendment; every implementation must
+adopt the same fold to interoperate.
 
 ## E-6. §7 performance figures are unvalidated
 The 1.10–1.35 cpb (4-way AVX2) and 0.48–0.65 cpb (8-way AVX-512) figures have

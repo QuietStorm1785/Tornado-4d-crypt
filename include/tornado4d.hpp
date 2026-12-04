@@ -157,11 +157,16 @@ inline void cordic_g(const uint64_t X[4], unsigned r, uint64_t Y[4]) {
         for (unsigned j = 0; j < 4; ++j) {
             const uint32_t hs = h[(i + 1) % 4][j];   // quotient from word (i+1) mod 4
             uint32_t up = u[i][j];
-            // Top-boundary clamp (GD-4): with h = 19 the recombined lane must
-            // stay <= 65535, i.e. u' <= 65535 - 3329*19 = 2284.
+            // Top-boundary fold (GD-4, erratum E-5 ADOPTED): the recombined
+            // lane must stay <= 65535, so with h' = 19 we need u' <= 2284. A
+            // min-clamp collapses ~1044 residues into one value (measured:
+            // 1.08% of lanes at exactly 0xFFFF); folding u' back into the
+            // window instead (u' mod 2285) distributes the excess uniformly
+            // (worst case 2:1 preimages). For h' <= 18 no fold is needed
+            // (3328 + 3329*18 = 63250 <= 65535).
             const uint32_t over = (uint32_t)((hs == 19U) & (up > 2284U));
             const uint32_t cm = 0U - over;
-            up = (up & ~cm) | (2284U & cm);
+            up = (up & ~cm) | ((up - 2285U) & cm);
             yi |= (uint64_t)(up + 3329U * hs) << (16 * j);
         }
         Y[i] = yi;

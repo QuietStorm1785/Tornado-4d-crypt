@@ -50,6 +50,7 @@ generator or the header is newer. Any two conforming implementations must
 produce identical KAT output; `kat_gen --json` is the interop diff format.
 
 ## Status
-Constant-time scalar reference. Vectorized kernels (AVX2), a formal
-differential/linear security argument beyond the exact CORDIC-layer analysis,
-and the fold-instead-of-clamp amendment (erratum E-5) are future work.
+Constant-time scalar reference. Vectorized kernels (AVX2) and a formal
+differential/linear security argument beyond the exact CORDIC-layer analysis
+are future work. The fold-instead-of-clamp amendment (erratum E-5) has been
+ADOPTED (see SPEC-ERRATA E-5 and docs/SPEC-DECISIONS GD-4).

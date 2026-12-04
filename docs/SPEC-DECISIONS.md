@@ -10,7 +10,7 @@ taken where that text leaves freedom is recorded here; the KAT vectors in
 | GD-1 | Whitening pairing | The exit equation C = (R(14), L(14)) ⊞ WKout is read literally, component-wise on the serialized 8-word vectors: C[0..3] = R(14) ⊞ WKout[0..3] (= SL) and C[4..7] = L(14) ⊞ WKout[4..7] (= SR). The alternative semantic pairing (R⊞SR, L⊞SL) is a one-line change if KAT reconciliation against the reference implementation requires it. |
 | GD-2 | C7 erratum | floor((ln 2)·2^64) = 0xB17217F7D1CF79AB (fractional tail .7886…, verified at 90-digit precision), but the spec lists 0xB17217F7D1CF79AC — a one-ULP erratum. This implementation uses the spec's LISTED value so KATs interoperate; the formula value is documented here for the record. |
 | GD-3 | NUMS constants | C0..C7 and gamma = (17, 29, 43, 61) exactly per spec section 2. Independently verified: C2..C6 recompute exactly at 90-digit precision; C0/C1 are the published frac(pi) and frac(e) words. |
-| GD-4 | Boundary clamp | Spec: "clamped at the top boundary h = 19, u' ≤ 2284". Implemented as: when the shifted quotient h' = 19, u' is clamped to min(u', 2284), branchlessly, preserving strict [0, 65535] lane closure. For h' < 19 no clamp is needed (3328 + 3329·18 = 63250 ≤ 65535). |
+| GD-4 | Boundary fold (E-5 adopted) | Spec: "clamped at the top boundary h = 19, u' ≤ 2284". A min-clamp collapses ~1044 residues into one output whenever h' = 19 (measured 1.0813% of lanes at exactly 0xFFFF). Adopted instead: when the shifted quotient h' = 19, fold u' back into the window (u' mod 2285, branchlessly), distributing the excess uniformly (worst case 2:1 preimages). Injectivity at h' = 19 is impossible by pigeonhole (3329 residues into 2285 slots); for h' ≤ 18 no fold is needed (3328 + 3329·18 = 63250 ≤ 65535). Wire-format change; KATs regenerated. |
 | GD-5 | CT lane split | Quotient/residue extraction reuses the Barrett constant: q_hat = (x·5039)>>24 ∈ {⌊x/q⌋−1, ⌊x/q⌋}; one conditional-corrected subtract yields the exact pair (h, u) branchlessly for x < 2^16, with no division instruction. |
 | GD-6 | T1 tag encoding | Spec still writes "(\|A\| mod 64) ∥ (\|M\| mod 64)" without a bit layout; implemented as (\|A\| mod 64) \| ((\|M\| mod 64) << 8) — byte concatenation, upper 48 bits zero. |
 | GD-7 | Schedule interpretation | T(K)r = (r, r ⊕ 0x9E3779B97F4A7C15, ROTL64(r,17), ROTL64(r,43)) with r as a 64-bit integer; the schedule's F call uses the step index r for stage-4's C(r mod 8) and for the CORDIC delta ((r+1)·γ). |
@@ -33,6 +33,6 @@ taken where that text leaves freedom is recorded here; the KAT vectors in
   checks (the clamp spike of erratum E-5 and ciphertext byte chi-square).
 * `make bench` records the scalar constant-time baseline.
 * `./kat_gen --json` exports the KAT vectors as JSON for cross-box diffing.
-* The fold-instead-of-clamp amendment (erratum E-5) is specified and ready to
-  adopt, pending coordinated KAT regeneration with the reference
-  implementation.
+* The fold-instead-of-clamp amendment (erratum E-5) is ADOPTED as of this
+  revision and the KAT vectors were regenerated accordingly; any other
+  implementation must adopt the same fold to interoperate.
