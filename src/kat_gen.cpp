@@ -239,7 +239,7 @@ int main(int argc, char** argv) {
         else path = argv[i];
     }
     if (json) {
-        if (path != "tests/kat_tornado4d_v5.hpp") {
+        if (strcmp(path, "tests/kat_tornado4d_v5.hpp") != 0) {
             FILE* f = fopen(path, "w");
             if (!f) { fprintf(stderr, "cannot open %s\n", path); exit(1); }
             write_json(f, raw, tae);
@@ -248,7 +248,7 @@ int main(int argc, char** argv) {
             write_json(stdout, raw, tae);
         }
     } else if (md) {
-        if (path != "tests/kat_tornado4d_v5.hpp") {
+        if (strcmp(path, "tests/kat_tornado4d_v5.hpp") != 0) {
             FILE* f = fopen(path, "w");
             if (!f) { fprintf(stderr, "cannot open %s\n", path); exit(1); }
             write_md(f, raw, tae);

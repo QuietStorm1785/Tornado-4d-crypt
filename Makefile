@@ -36,7 +36,7 @@ sanitize:
 # ---- AVX2 targets ----------------------------------------------------------
 AVX2FLAGS ?= -mavx2 -std=c++20 -O2 -Wall -Wextra -Wpedantic
 
-test_tornado4d_avx2: tests/test_tornado4d_avx2.cpp include/tornado4d.hpp include/tornado4d_avx2.hpp
+test_tornado4d_avx2: tests/test_tornado4d_avx2.cpp include/tornado4d.hpp include/tornado4d_avx2.hpp include/tornado4d_kdf.hpp
 >$(CXX) $(AVX2FLAGS) -Iinclude -Itests $< -o $@
 
 test_avx2: test_tornado4d_avx2
@@ -56,5 +56,5 @@ clean:
 >rm -f tornado4d_crypt
 
 .PHONY: crypt
-crypt: src/tornado4d_crypt.cpp include/tornado4d.hpp
+crypt: src/tornado4d_crypt.cpp include/tornado4d.hpp include/tornado4d_avx2.hpp include/tornado4d_kdf.hpp
 >$(CXX) $(CXXFLAGS) -Iinclude $< -o tornado4d_crypt

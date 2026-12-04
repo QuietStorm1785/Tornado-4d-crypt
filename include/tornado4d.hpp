@@ -320,15 +320,26 @@ inline void decrypt_block(const ExpandedKey& ek, const Tweak& t,
     }
 }
 
+// Overwrite-and-fence zeroization (spec section 8 security requirement).
+inline void secure_zero(void* p, size_t n) {
+    if (n == 0) return;
+    memset(p, 0, n);
+#if defined(__GNUC__) || defined(__clang__)
+    __asm__ __volatile__("" : : "r"(p) : "memory");
+#endif
+}
+
 // Convenience overloads that expand the master key per call.
 inline void encrypt_block(const uint8_t key[kKeyBytes], const Tweak& t,
                           const uint8_t in[kBlockBytes], uint8_t out[kBlockBytes]) {
     ExpandedKey ek; expand_key(key, ek); encrypt_block(ek, t, in, out);
+    secure_zero(&ek, sizeof(ek));
 }
 
 inline void decrypt_block(const uint8_t key[kKeyBytes], const Tweak& t,
                           const uint8_t in[kBlockBytes], uint8_t out[kBlockBytes]) {
     ExpandedKey ek; expand_key(key, ek); decrypt_block(ek, t, in, out);
+    secure_zero(&ek, sizeof(ek));
 }
 
 // ---------------------------------------------------------------------------
@@ -359,15 +370,6 @@ inline void ozs_pad(const uint8_t* part, size_t len, uint8_t buf[kBlockBytes]) {
 
 inline void xor_words(uint64_t dst[8], const uint8_t* src) {
     for (unsigned j = 0; j < 8; ++j) dst[j] ^= load64_le(src + 8 * j);
-}
-
-// Overwrite-and-fence zeroization (spec section 8 security requirement).
-inline void secure_zero(void* p, size_t n) {
-    if (n == 0) return;
-    memset(p, 0, n);
-#if defined(__GNUC__) || defined(__clang__)
-    __asm__ __volatile__("" : : "r"(p) : "memory");
-#endif
 }
 
 // TAE authenticated encryption (spec section 8). ct may alias msg (in-place
@@ -495,6 +497,7 @@ inline void tae_seal(const uint8_t key[kKeyBytes], const uint8_t nonce[kNonceByt
                      uint8_t* ct, uint8_t tag[kTagBytes]) {
     ExpandedKey ek; expand_key(key, ek);
     tae_seal(ek, nonce, ad, ad_len, msg, msg_len, ct, tag);
+    secure_zero(&ek, sizeof(ek));
 }
 
 inline bool tae_open(const uint8_t key[kKeyBytes], const uint8_t nonce[kNonceBytes],
@@ -502,7 +505,9 @@ inline bool tae_open(const uint8_t key[kKeyBytes], const uint8_t nonce[kNonceByt
                      const uint8_t* ct, size_t ct_len, const uint8_t tag[kTagBytes],
                      uint8_t* pt) {
     ExpandedKey ek; expand_key(key, ek);
-    return tae_open(ek, nonce, ad, ad_len, ct, ct_len, tag, pt);
+    const bool ok = tae_open(ek, nonce, ad, ad_len, ct, ct_len, tag, pt);
+    secure_zero(&ek, sizeof(ek));
+    return ok;
 }
 
 } // namespace tornado4d::v5

@@ -1,27 +1,15 @@
 // ============================================================================
 // Tornado-4D v5.0 — AVX2 (4-way) Vectorized Kernels (header-only)
 // ============================================================================
-// Compile without -mavx2 on the command line: the #pragma target scoping
-// inside this file enables AVX2 intrinsics only within the marked regions.
-// The batch API (encrypt_blocks, decrypr_blocks, tae_seal, tae_open) does
-// runtime dispatch via __builtin_cpu_supports("avx2") and falls back to
-// the scalar reference for non-AVX2 hosts or for block counts not divisible
-// by 4.
+// Uses per-function __attribute__((target("avx2"))) so the host TU does NOT
+// need -mavx2 on the command line — GCC and clang both compile the annotated
+// functions with AVX2 instructions regardless of the TU's baseline arch.
+// The batch and TAE APIs (encrypt_blocks, decrypt_blocks, tae_seal, tae_open)
+// dispatch at runtime via __builtin_cpu_supports("avx2") and fall back to the
+// scalar reference on non-AVX2 hosts or for tail blocks.
 //
-// #if !defined(__x86_64__)  ...  #endif  — entire file is a no-op on ARM etc.
-// ============================================================================
-// ============================================================================
-// Tornado-4D v5.0 — AVX2 (4-way) Vectorized Kernels (header-only)
-// ============================================================================
-// This file uses a per-function __attribute__((target("avx2"))) pattern so
-// the host TU does NOT need -mavx2 on the command line — GCC and clang both
-// compile the annotated functions with AVX2 instructions regardless of the
-// TU's baseline arch.  The #pragma GCC push_options/pop_options preamble
-// below is a GCC-only workaround to make the intrinsics in immintrin.h
-// available to the compiler (clang's immintrin.h is unguarded).
-//
-// Non-x86_64 builds: the entire file compiles to a no-op (all functions are
-// stubbed).
+// Non-x86_64 builds (or -DT4D_NO_AVX2): the batch and TAE APIs compile cleanly
+// using the scalar fallback.
 // ============================================================================
 #pragma once
 
@@ -47,20 +35,20 @@
 
 // ---- Helper macro for per-function AVX2 target annotation -----------------
 #if defined(__x86_64__) && !defined(T4D_NO_AVX2)
-#  define AVX2_FUNC __attribute__((target("avx2")))
+#  define T4D_AVX2_FUNC __attribute__((target("avx2")))
 #else
-#  define AVX2_FUNC /* none */
+#  define T4D_AVX2_FUNC /* none */
 #endif
+
+// ---------------------------------------------------------------------------
+// API namespace
+// ---------------------------------------------------------------------------
+namespace tornado4d::v5::avx2 {
 
 // ---- Packed-angle constants for the 4D CORDIC ----------------------------
 // Each entry packs (δ_{r,0}, δ_{r,1}, δ_{r,2}, δ_{r,3}) into a 64-bit
-// constant, where δ_{r,j} = ((r+1) * γ_j) mod 3329.
-// γ = {17, 29, 43, 61} from spec section 2.
-// Packed as 16-bit little-endian: bit 0-15 = δ_{r,0}, 16-31 = δ_{r,1}, etc.
-// When broadcast via _mm256_set1_epi64x, sub-lane j of each 64-bit word
-// gets δ_{r,j} — exactly matching CORDIC column j.
-//
-// Computed by /tmp/_check_deltas.cpp:
+// constant, where δ_{r,j} = ((r+1) * γ_j) mod 3329, γ = {17, 29, 43, 61}.
+// Packed as 16-bit little-endian: bits 0..15 = δ_{r,0}, 16..31 = δ_{r,1}, etc.
 inline constexpr uint64_t kDeltaPacked[14] = {
     /* r=0: { 17, 29, 43, 61} */ 0x003D002B001D0011ULL,
     /* r=1: { 34, 58, 86,122} */ 0x007A0056003A0022ULL,
@@ -78,12 +66,7 @@ inline constexpr uint64_t kDeltaPacked[14] = {
     /* r=13:{238,406,602,854} */ 0x0356025A019600EEULL,
 };
 inline constexpr uint64_t kGammaPacked =
-    0x003D002B001D0011ULL;  // 61, 43, 29, 17 — packed γ_0..γ_3, one per lane
-
-// ---------------------------------------------------------------------------
-// API namespace
-// ---------------------------------------------------------------------------
-namespace tornado4d::v5::avx2 {
+    0x003D002B001D0011ULL;  // packed γ_0..γ_3 = (17, 29, 43, 61)
 
 // ---------------------------------------------------------------------------
 // 1. Unsigned 16-bit comparison helpers (AVX2 lacks native unsigned 16-bit
@@ -91,7 +74,7 @@ namespace tornado4d::v5::avx2 {
 // ---------------------------------------------------------------------------
 #if defined(__x86_64__) && !defined(T4D_NO_AVX2)
 
-AVX2_FUNC
+T4D_AVX2_FUNC
 inline __m256i cmpgt_epu16(__m256i a, __m256i b) {
     __m256i flip = _mm256_set1_epi16((short)0x8000);
     return _mm256_cmpgt_epi16(_mm256_xor_si256(a, flip),
@@ -105,7 +88,7 @@ inline __m256i cmpgt_epu16(__m256i a, __m256i b) {
 // Branchless mod-q reduction for a vector of 16-bit unsigned lanes.
 // x must be < 65536 for all lanes.
 // Returns r = x mod 3329  in [0, 3328].
-AVX2_FUNC
+T4D_AVX2_FUNC
 inline __m256i barrett16(__m256i x) {
     // t = floor(x * 5039 / 2^24) = floor(x/3329) or one less.
     // vpmulhuw(x, 5039) = floor(x*5039 / 2^16)
@@ -125,7 +108,7 @@ inline __m256i barrett16(__m256i x) {
 // ---------------------------------------------------------------------------
 // 3. Lane-split: x -> (h, u)  where x = q*h + u, 0 <= u < q, 0 <= h <= 19.
 // ---------------------------------------------------------------------------
-AVX2_FUNC
+T4D_AVX2_FUNC
 inline void split16(__m256i x, __m256i& h, __m256i& u) {
     __m256i t = _mm256_srli_epi16(
         _mm256_mulhi_epu16(x, _mm256_set1_epi16(5039)), 8);
@@ -160,7 +143,7 @@ inline void split16(__m256i x, __m256i& h, __m256i& u) {
 //      term_wrap + (c1+h1)*2285 ≤ 65535 + 13710 < 2 * 65536, so at most
 //      one more carry c2 (0/1).  Apply same 2285-correction.
 // ---------------------------------------------------------------------------
-AVX2_FUNC
+T4D_AVX2_FUNC
 inline __m256i mod_mul16(__m256i a, __m256i b) {
     // 1. Split product
     __m256i lo = _mm256_mullo_epi16(a, b);
@@ -192,7 +175,7 @@ inline __m256i mod_mul16(__m256i a, __m256i b) {
 // ---------------------------------------------------------------------------
 // 5. Exhaustive equivalence test: (a*b) mod q for all a,b ∈ [0,q-1].
 // ---------------------------------------------------------------------------
-AVX2_FUNC
+T4D_AVX2_FUNC
 inline long count_modmul_mismatches() {
     long mismatches = 0;
     uint16_t got[16];
@@ -224,7 +207,7 @@ inline long count_modmul_mismatches() {
 // 4. Exhaustive Barrett equivalence  (one-pass over [0, 65535]; returns
 //    number of mismatches against scalar mod_q).
 // ---------------------------------------------------------------------------
-AVX2_FUNC
+T4D_AVX2_FUNC
 inline long count_barrett_mismatches() {
     long mismatches = 0;
     __m256i idx = _mm256_set_epi16(
@@ -256,7 +239,7 @@ inline long count_barrett_mismatches() {
 //    packed angle constants δ_j each occupy one 16-bit sub-lane of the
 //    broadcast D/G registers.
 // ---------------------------------------------------------------------------
-AVX2_FUNC
+T4D_AVX2_FUNC
 inline void cordic_g_x4(const __m256i X[4], unsigned r, __m256i Y[4]) {
     // ---- Split into (h, u) ----
     __m256i U[4], H[4];
@@ -310,39 +293,39 @@ inline void cordic_g_x4(const __m256i X[4], unsigned r, __m256i Y[4]) {
 // ---------------------------------------------------------------------------
 // 7. ARX helpers: 64-bit rotate-left (AVX2 lacks vprolq, use shift-pair)
 // ---------------------------------------------------------------------------
-AVX2_FUNC
+T4D_AVX2_FUNC
 inline __m256i rotl64_13(__m256i x) {
     return _mm256_or_si256(_mm256_slli_epi64(x, 13), _mm256_srli_epi64(x, 51));
 }
-AVX2_FUNC
+T4D_AVX2_FUNC
 inline __m256i rotl64_19(__m256i x) {
     return _mm256_or_si256(_mm256_slli_epi64(x, 19), _mm256_srli_epi64(x, 45));
 }
-AVX2_FUNC
+T4D_AVX2_FUNC
 inline __m256i rotl64_29(__m256i x) {
     return _mm256_or_si256(_mm256_slli_epi64(x, 29), _mm256_srli_epi64(x, 35));
 }
-AVX2_FUNC
+T4D_AVX2_FUNC
 inline __m256i rotl64_37(__m256i x) {
     return _mm256_or_si256(_mm256_slli_epi64(x, 37), _mm256_srli_epi64(x, 27));
 }
-AVX2_FUNC
+T4D_AVX2_FUNC
 inline __m256i rotl64_7(__m256i x) {
     return _mm256_or_si256(_mm256_slli_epi64(x, 7), _mm256_srli_epi64(x, 57));
 }
-AVX2_FUNC
+T4D_AVX2_FUNC
 inline __m256i rotl64_23(__m256i x) {
     return _mm256_or_si256(_mm256_slli_epi64(x, 23), _mm256_srli_epi64(x, 41));
 }
-AVX2_FUNC
+T4D_AVX2_FUNC
 inline __m256i rotl64_41(__m256i x) {
     return _mm256_or_si256(_mm256_slli_epi64(x, 41), _mm256_srli_epi64(x, 23));
 }
-AVX2_FUNC
+T4D_AVX2_FUNC
 inline __m256i rotl64_53(__m256i x) {
     return _mm256_or_si256(_mm256_slli_epi64(x, 53), _mm256_srli_epi64(x, 11));
 }
-AVX2_FUNC
+T4D_AVX2_FUNC
 inline __m256i rotl64_17(__m256i x) {
     return _mm256_or_si256(_mm256_slli_epi64(x, 17), _mm256_srli_epi64(x, 47));
 }
@@ -355,7 +338,7 @@ inline __m256i rotl64_17(__m256i x) {
 //    r: round index 0..13
 //    Returns F[0..3] (output of F — four 64-bit words).
 // ---------------------------------------------------------------------------
-AVX2_FUNC
+T4D_AVX2_FUNC
 inline void feistel_f_x4(const __m256i R[4], const Words4& rk,
                           const __m256i rt[4], unsigned r,
                           __m256i F[4]) {
@@ -415,7 +398,7 @@ inline void feistel_f_x4(const __m256i R[4], const Words4& rk,
 
 // ── encrypt_block_x4 ──────────────────────────────────────────────
 
-AVX2_FUNC
+T4D_AVX2_FUNC
 inline void encrypt_block_x4(const ExpandedKey& ek, const Tweak t[4],
                               const uint8_t* in, uint8_t* out) {
     // Load (L(0), R(0)) = P + WKin.
@@ -491,7 +474,7 @@ inline void encrypt_block_x4(const ExpandedKey& ek, const Tweak t[4],
 
 // ── decrypt_block_x4 ──────────────────────────────────────────────
 
-AVX2_FUNC
+T4D_AVX2_FUNC
 inline void decrypt_block_x4(const ExpandedKey& ek, const Tweak t[4],
                               const uint8_t* in, uint8_t* out) {
     // Load & undo output whitening: (R(14), L(14)) = C - WKout
@@ -639,14 +622,20 @@ inline void decrypt_blocks(const ExpandedKey& ek, const uint64_t tweaks[][4],
 
 // ===========================================================================
 // 11. Tornado-4D-TAE AEAD fast path (spec §8)
-//     Processes full AD and message blocks in groups of 4 via x4.
-//     OZS padding, mask block, tag finalization stay scalar.
+//     Processes full AD and message blocks in groups of 4 via x4 when AVX2
+//     is supported at runtime; tail blocks, ozs padding, mask block, and tag
+//     finalization use the scalar path.
 // ===========================================================================
 
 inline void tae_seal(const ExpandedKey& ek, const uint8_t nonce[16],
                      const uint8_t* ad, size_t ad_len,
                      const uint8_t* msg, size_t msg_len,
                      uint8_t* ct, uint8_t tag[32]) {
+#if defined(__x86_64__) && !defined(T4D_NO_AVX2)
+    if (!__builtin_cpu_supports("avx2")) {
+        tornado4d::v5::tae_seal(ek, nonce, ad, ad_len, msg, msg_len, ct, tag);
+        return;
+    }
     Tweak t4[4];
     uint64_t sumA[8] = {0,0,0,0,0,0,0,0};
     uint64_t sumM[8] = {0,0,0,0,0,0,0,0};
@@ -659,7 +648,7 @@ inline void tae_seal(const ExpandedKey& ek, const uint8_t nonce[16],
         for (unsigned b = 0; b < 4; ++b)
             tornado4d::v5::domain_tweak(tornado4d::v5::tae::kDomAdFull,
                                          idx + b, nonce, t4[b]);
-        tornado4d::v5::encrypt_block(ek, t4[0], ad + off, tmp);
+        encrypt_block_x4(ek, t4, ad + off, tmp);
         for (unsigned b = 0; b < 4; ++b)
             tornado4d::v5::xor_words(sumA, tmp + b * 64);
         off += 4 * 64;  idx += 4;
@@ -690,7 +679,7 @@ inline void tae_seal(const ExpandedKey& ek, const uint8_t nonce[16],
         for (unsigned b = 0; b < 4; ++b)
             tornado4d::v5::domain_tweak(tornado4d::v5::tae::kDomMsgFull,
                                          idx + b, nonce, t4[b]);
-        tornado4d::v5::encrypt_block(ek, t4[0], msg + off, ct + off);
+        encrypt_block_x4(ek, t4, msg + off, ct + off);
         off += 4 * 64;  idx += 4;
     }
     while (off + 64 <= msg_len) {
@@ -722,11 +711,20 @@ inline void tae_seal(const ExpandedKey& ek, const uint8_t nonce[16],
     for (unsigned w = 0; w < 4; ++w)
         tornado4d::v5::store64_le(tag + 8 * w,
             tornado4d::v5::load64_le(tmp + 8 * w) ^ sumA[w]);
+    tornado4d::v5::secure_zero(buf, sizeof(buf));
+    tornado4d::v5::secure_zero(tmp, sizeof(tmp));
+#else
+    tornado4d::v5::tae_seal(ek, nonce, ad, ad_len, msg, msg_len, ct, tag);
+#endif
 }
 inline bool tae_open(const ExpandedKey& ek, const uint8_t nonce[16],
                      const uint8_t* ad, size_t ad_len,
                      const uint8_t* ct, size_t ct_len,
                      const uint8_t tag[32], uint8_t* pt) {
+#if defined(__x86_64__) && !defined(T4D_NO_AVX2)
+    if (!__builtin_cpu_supports("avx2")) {
+        return tornado4d::v5::tae_open(ek, nonce, ad, ad_len, ct, ct_len, tag, pt);
+    }
     Tweak t4[4];
     uint8_t buf[64], tmp[256], calc[32];
     uint64_t sumA[8] = {0,0,0,0,0,0,0,0};
@@ -738,7 +736,7 @@ inline bool tae_open(const ExpandedKey& ek, const uint8_t nonce[16],
         for (unsigned b = 0; b < 4; ++b)
             tornado4d::v5::domain_tweak(tornado4d::v5::tae::kDomAdFull,
                                          idx + b, nonce, t4[b]);
-        tornado4d::v5::encrypt_block(ek, t4[0], ad + off, tmp);
+        encrypt_block_x4(ek, t4, ad + off, tmp);
         for (unsigned b = 0; b < 4; ++b)
             tornado4d::v5::xor_words(sumA, tmp + b * 64);
         off += 4 * 64;  idx += 4;
@@ -764,7 +762,7 @@ inline bool tae_open(const ExpandedKey& ek, const uint8_t nonce[16],
         for (unsigned b = 0; b < 4; ++b)
             tornado4d::v5::domain_tweak(tornado4d::v5::tae::kDomMsgFull,
                                          idx + b, nonce, t4[b]);
-        tornado4d::v5::decrypt_block(ek, t4[0], ct + off, pt + off);
+        decrypt_block_x4(ek, t4, ct + off, pt + off);
         for (unsigned w = 0; w < 8; ++w)
             for (unsigned b = 0; b < 4; ++b)
                 sumM[w] ^= tornado4d::v5::load64_le(
@@ -802,11 +800,19 @@ inline bool tae_open(const ExpandedKey& ek, const uint8_t nonce[16],
     uint8_t diff = 0;
     for (size_t j = 0; j < 32; ++j)
         diff |= (uint8_t)(tag[j] ^ calc[j]);
+    tornado4d::v5::secure_zero(buf, sizeof(buf));
+    tornado4d::v5::secure_zero(tmp, sizeof(tmp));
+    tornado4d::v5::secure_zero(calc, sizeof(calc));
     if (diff != 0) {
         tornado4d::v5::secure_zero(pt, ct_len);
         return false;
     }
     return true;
+#else
+    return tornado4d::v5::tae_open(ek, nonce, ad, ad_len, ct, ct_len, tag, pt);
+#endif
 }
 
 } // namespace tornado4d::v5::avx2
+
+#undef T4D_AVX2_FUNC
