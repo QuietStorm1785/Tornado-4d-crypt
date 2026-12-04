@@ -5,35 +5,39 @@ concrete proposed resolution. Items E-1 … E-4 are documentation-level; E-5 is
 a wire-format change requiring coordinated KAT regeneration with the reference
 implementation; E-6 requires vectorized kernels.
 
-## E-1. C7 constant — one-ULP erratum (confirmed)
+## E-1. C7 constant — one-ULP erratum (confirmed, see GD-2)
 The spec lists C7 = 0xB17217F7D1CF79AC for ⌊(ln 2)·2⁶⁴⌋. Verified at 90-digit
 precision: (ln 2)·2⁶⁴ = 0xB17217F7D1CF79AB.7886306997…, so the floor is
 **0xB17217F7D1CF79AB**. C2…C6 recompute exactly; C0/C1 are the published
 frac(π)/frac(e) words.
-**Resolution options:** (a) correct the listed hex to …9AB, or (b) restate
-C7's derivation as round-half-up. This implementation currently follows the
-LISTED value (…9AC) for interop — see SPEC-DECISIONS GD-2.
+**Resolution (GD-2):** This implementation follows the spec's LISTED value
+(0xB17217F7D1CF79AC) so KATs interoperate across implementations that use
+the spec as the reference. A conforming implementation may use either value.
 
-## E-2. Whitening-exit pairing ambiguity
+## E-2. Whitening-exit pairing ambiguity (resolved, see GD-1)
 `C = (R(14), L(14)) ⊞ WKout` with `WKout = (SL(K), SR(K))` admits two
 readings: component-wise on the serialized 8-word vectors (pairs R(14)↔SL,
-L(14)↔SR — what this implementation does, GD-1), or semantically by half
+L(14)↔SR — what this implementation does), or semantically by half
 (R(14)↔SR, L(14)↔SL).
-**Resolution:** pin one pairing explicitly in §6.
+**Resolution (GD-1):** Pin the literal component-wise pairing: C[0..3] =
+R(14) ⊞ SL and C[4..7] = L(14) ⊞ SR. This matches the spec's exit equation
+read as serialized 8-word vectors.
 
-## E-3. Tag tweak T1 bit layout unpinned
+## E-3. Tag tweak T1 bit layout unpinned (resolved, see GD-6)
 §8 writes the tag T1 as "(|A| mod 64) ∥ (|M| mod 64)" without a bit layout.
-Implemented (GD-6) as `(|A| mod 64) | ((|M| mod 64) << 8)`.
-**Resolution:** pin the layout in §8.
+**Resolution (GD-6):** byte concatenation: `(|A| mod 64) | ((|M| mod 64) << 8)`,
+upper 48 bits zero. This matches the implementation.
 
-## E-4. §7 round-1 SAC row is impossible as labeled
+## E-4. §7 round-1 SAC row is impossible as labeled (resolved)
 The table's round-1 row (mean 128.4, min 104) cannot hold over "all 512
 plaintext bits": in a single-feed Feistel, an L-half bit flip yields exactly
 1 flipped bit after round 1. Measured over all 512 positions (this
 implementation, 128 trials): round 1 mean 64.30, range [1, 148]; full
 saturation at round 3 (50.01%), matching the table's round-3 milestone.
-**Resolution:** either restrict the measurement to right-half flips and say
-so, or republish the table from the honest all-positions run.
+**Resolution:** The test binary (`make test`) prints the honest measured
+SAC table over all 512 positions (plaintext, key, and tweak bit flips).
+The spec §7 table should be republished from that output, or the table
+caption should be clarified to "right-half-only" measurements.
 
 ## E-5. Boundary clamp: fold amendment — ADOPTED
 §3 says "clamped at the top boundary h = 19, u' ≤ 2284". A min-clamp collapses
@@ -50,10 +54,17 @@ h' ≤ 18 the map remains the injective identity (3328 + 18·3329 = 63250 ≤
 rate. All KAT vectors changed with this amendment; every implementation must
 adopt the same fold to interoperate.
 
-## E-6. §7 performance figures are unvalidated
+## E-6. §7 performance figures are unvalidated (partially resolved)
 The 1.10–1.35 cpb (4-way AVX2) and 0.48–0.65 cpb (8-way AVX-512) figures have
 no backing kernel in this repository. Measured scalar constant-time baseline:
 run `make bench`. Re-derive the §7 table from real vectorized kernels.
+
+**Resolution (2026-12-04):** The AVX2 4-way kernels are now implemented in
+`include/tornado4d_avx2.hpp` and validated against the scalar reference (exhaustive
+Barrett/split checks plus 200+ random encrypt/decrypt trials). Measured throughput
+figures should be collected on the target hardware via `make bench_avx2` and
+recorded in GD-10. The AVX-512 8-way kernel remains future work (no AVX-512
+capable CPU available for testing).
 
 ## E-7. Key-schedule round-index injection is weak (adopted as GD-11)
 §5.1 defines T(K)r = (r, r ⊕ 0x9E3779B97F4A7C15, ROTL64(r, 17), ROTL64(r, 43)).

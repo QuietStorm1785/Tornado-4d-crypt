@@ -5,7 +5,7 @@
 CXX      ?= g++
 CXXFLAGS ?= -std=c++20 -O2 -Wall -Wextra -Wpedantic
 
-.PHONY: all kat test bench analyze sanitize clean
+.PHONY: all kat test bench analyze sanitize test_avx2 sanitize_avx2 bench_avx2 clean
 
 all: test
 
@@ -33,5 +33,23 @@ sanitize:
 >$(CXX) $(CXXFLAGS) -g -fsanitize=address,undefined -Iinclude -Itests tests/test_tornado4d.cpp -o test_tornado4d_asan
 >./test_tornado4d_asan
 
+# ---- AVX2 targets ----------------------------------------------------------
+AVX2FLAGS ?= -mavx2 -std=c++20 -O2 -Wall -Wextra -Wpedantic
+
+test_tornado4d_avx2: tests/test_tornado4d_avx2.cpp include/tornado4d.hpp include/tornado4d_avx2.hpp
+>$(CXX) $(AVX2FLAGS) -Iinclude -Itests $< -o $@
+
+test_avx2: test_tornado4d_avx2
+>./test_tornado4d_avx2
+
+sanitize_avx2:
+>$(CXX) $(AVX2FLAGS) -g -fsanitize=address,undefined -Iinclude -Itests tests/test_tornado4d_avx2.cpp -o test_tornado4d_avx2_asan
+>./test_tornado4d_avx2_asan
+
+bench_avx2: src/bench.cpp include/tornado4d.hpp include/tornado4d_avx2.hpp
+>$(CXX) $(AVX2FLAGS) -Iinclude src/bench.cpp -o bench_tool_avx2
+>./bench_tool_avx2
+
 clean:
 >rm -f kat_gen test_tornado4d test_tornado4d_asan bench_tool analyze_tool
+>rm -f test_tornado4d_avx2 test_tornado4d_avx2_asan bench_tool_avx2
