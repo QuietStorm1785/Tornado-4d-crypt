@@ -6,7 +6,7 @@ and the native **Tornado-4D-TAE** authenticated-encryption mode, per the
 formal specification `docs/Tornado-4d-Math.md`.
 
 All decisions taken where the spec leaves freedom are documented in
-[docs/SPEC-DECISIONS.md](docs/SPEC-DECISIONS.md) (GD-1 … GD-13), and
+[docs/SPEC-DECISIONS.md](docs/SPEC-DECISIONS.md) (GD-1 … GD-14), and
 all confirmed specification errata / proposed amendments in
 [SPEC-ERRATA.md](SPEC-ERRATA.md) (E-1 … E-7).
 
@@ -14,6 +14,7 @@ all confirmed specification errata / proposed amendments in
 - `include/tornado4d.hpp` — header-only implementation (block cipher + TAE)
 - `include/tornado4d_avx2.hpp` — AVX2 vectorized kernels (4-way interleave, CPUID dispatch)
 - `include/tornado4d_kdf.hpp` — memory-hard key derivation (chain-with-skip, zero-dependency)
+- `include/tornado4d_stream.hpp` — incremental (streaming) TAE for arbitrarily large inputs
 - `docs/` — the formal specification, the original v5.0 draft, and GD decisions
 - `src/kat_gen.cpp` — deterministic KAT generator (`--json` exports JSON)
 - `src/bench.cpp` — scalar + AVX2 throughput measurement (TSC-based, `make bench_avx2`)
@@ -74,6 +75,39 @@ tornado4d::v5::encrypt_block(ek, tweak, pt, ct);
 The KDF is tunable via `mem_kb` (memory in KB) and `passes` (sequential
 passes).  Recommended: 1024–16384 KB, 3 passes.  See GD-13 for
 the architectural decision.
+
+## File encryption (CLI)
+```sh
+make crypt                       # builds ./tornado4d_crypt
+./tornado4d_crypt keygen key.bin # 512-bit key, mode 0600
+
+# Key-file mode
+./tornado4d_crypt encrypt key.bin document.pdf document.enc
+./tornado4d_crypt decrypt key.bin document.enc document.pdf
+
+# Password mode (memory-hard KDF, tunable)
+./tornado4d_crypt encrypt --pass-stdin --mem 4096 --passes 3 doc.pdf doc.enc
+./tornado4d_crypt decrypt --pass-stdin doc.enc doc.pdf
+
+# Streaming: bounded memory, works on files larger than RAM
+cat huge.iso | ./tornado4d_crypt encrypt key.bin - - --progress > huge.enc
+```
+Files are `[48-byte authenticated header][ciphertext][32-byte tag]`; the
+header binds the salt/nonce/KDF parameters as authenticated data.  Overhead is
+exactly 80 bytes regardless of size.  Decryption verifies the tag before
+releasing any plaintext (a temp `.part` file is renamed only on success).
+
+## Streaming API
+For embedding, `include/tornado4d_stream.hpp` provides incremental AEAD with
+O(1 MiB) memory (see GD-14):
+```cpp
+#include "tornado4d_stream.hpp"
+tornado4d::v5::stream::SealCtx c;
+tornado4d::v5::stream::seal_init(c, ek, nonce);
+tornado4d::v5::stream::seal_aad(c, ad, ad_len);
+while (more) n = tornado4d::v5::stream::seal_update(c, in, len, out);
+size_t tail = tornado4d::v5::stream::seal_final(c, out_tail, sizeof(out_tail), tag);
+```
 
 ## KAT regeneration
 `make` regenerates `tests/kat_tornado4d_v5.hpp` automatically whenever the

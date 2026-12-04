@@ -5,6 +5,8 @@
 // ============================================================================
 #include "tornado4d_avx2.hpp"
 #include "tornado4d_kdf.hpp"
+#include "tornado4d_stream.hpp"
+#include <vector>
 #include "kat_tornado4d_v5.hpp"
 #include <cstdio>
 #include <cstring>
@@ -230,10 +232,75 @@ static void t9_kdf() {
   CHECK(m==0,"kdf");
   printf("  kdf:         %s (%ld)\n", m==0?"PASS":"FAIL", m); }
 
+static void t10_stream() {
+  SM64 rng(0x53545245414dULL);
+  long m = 0;
+  const size_t sizes[] = {0,1,63,64,65,127,128,129,191,192,193,255,256,257,512,
+                          1000,4095,4096,4097,8192,10000,65536,65537,
+                          100000,1048576,2097152};  // includes nblocks > 64
+  const size_t ns = sizeof(sizes)/sizeof(sizes[0]);
+  uint8_t key[64], nonce[16];
+  for (unsigned i=0;i<64;++i) key[i]=(uint8_t)rng.nxt();
+  for (unsigned i=0;i<16;++i) nonce[i]=(uint8_t)rng.nxt();
+  tornado4d::v5::ExpandedKey ek; tornado4d::v5::expand_key(key, ek);
+
+  static uint8_t ad[64];
+  for (size_t si=0; si<ns; ++si) {
+    const size_t ml = sizes[si];
+    const size_t al = sizes[(si*5+3)%ns] % 65;
+    for (size_t i=0;i<al;++i) ad[i]=(uint8_t)rng.nxt();
+    std::vector<uint8_t> msg(ml), ct1(ml);
+    for (size_t i=0;i<ml;++i) msg[i]=(uint8_t)rng.nxt();
+    uint8_t tag1[32];
+    tornado4d::v5::tae_seal(ek, nonce, ad, al, msg.data(), ml, ct1.data(), tag1);
+
+    // Streaming seal with large random chunk sizes must equal one-shot.
+    std::vector<uint8_t> ct2(ml + 64);
+    tornado4d::v5::stream::SealCtx sc;
+    tornado4d::v5::stream::seal_init(sc, ek, nonce);
+    tornado4d::v5::stream::seal_aad(sc, ad, al);
+    size_t off=0, w=0;
+    while (off < ml) { size_t ch = 1 + (rng.nxt()%200000); if (ch>ml-off) ch=ml-off;
+      w += tornado4d::v5::stream::seal_update(sc, msg.data()+off, ch, ct2.data()+w); off+=ch; }
+    uint8_t tail[64], tag2[32];
+    size_t t = tornado4d::v5::stream::seal_final(sc, tail, sizeof(tail), tag2);
+    memcpy(ct2.data()+w, tail, t); w += t;
+    if (w != ml) ++m;
+    if (memcmp(ct2.data(), ct1.data(), ml) != 0) ++m;
+    if (memcmp(tag2, tag1, 32) != 0) ++m;
+
+    // Streaming open with large random chunk sizes must recover msg + verify tag.
+    tornado4d::v5::stream::OpenCtx oc;
+    tornado4d::v5::stream::open_init(oc, ek, nonce);
+    tornado4d::v5::stream::open_aad(oc, ad, al);
+    std::vector<uint8_t> pt2(ml + 64);
+    off=0; w=0;
+    while (off < ml) { size_t ch = 1 + (rng.nxt()%200000); if (ch>ml-off) ch=ml-off;
+      w += tornado4d::v5::stream::open_update(oc, ct1.data()+off, ch, pt2.data()+w); off+=ch; }
+    uint8_t otail[64];
+    bool ok = tornado4d::v5::stream::open_final(oc, otail, sizeof(otail), tag1);
+    memcpy(pt2.data()+w, otail, ml-w);
+    if (!ok) ++m;
+    if (memcmp(pt2.data(), msg.data(), ml) != 0) ++m;
+
+    // Tampered tag must fail.
+    uint8_t bad[32]; memcpy(bad, tag1, 32); bad[0]^=1;
+    tornado4d::v5::stream::OpenCtx oc2;
+    tornado4d::v5::stream::open_init(oc2, ek, nonce);
+    tornado4d::v5::stream::open_aad(oc2, ad, al);
+    std::vector<uint8_t> pt3(ml+64); off=0; w=0;
+    while (off<ml){ size_t ch=1+(rng.nxt()%200000); if(ch>ml-off)ch=ml-off;
+      w+=tornado4d::v5::stream::open_update(oc2, ct1.data()+off, ch, pt3.data()+w); off+=ch; }
+    uint8_t ot3[64];
+    if (tornado4d::v5::stream::open_final(oc2, ot3, sizeof(ot3), bad)) ++m;
+  }
+  CHECK(m==0,"stream");
+  printf("  stream:      %s (%ld)\n", m==0?"PASS":"FAIL", m); }
+
 int main() {
-  printf("=== AVX2 Kernel + KDF Test Suite ===\n\n");
+  printf("=== AVX2 Kernel + KDF + Stream Test Suite ===\n\n");
   t1_barrett(); t2_split(); t3_modmul();
-  t4_cordic(); t5_feistel(); t6_block(); t7_tae(); t8_kat(); t9_kdf();
+  t4_cordic(); t5_feistel(); t6_block(); t7_tae(); t8_kat(); t9_kdf(); t10_stream();
   printf("\n=== %s ===\n",g_fail==0?"ALL PASSED":"SOME TESTS FAILED");
   return g_fail!=0;
 }
